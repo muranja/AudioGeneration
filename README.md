@@ -70,6 +70,13 @@ audio/
 ├── app.py                  # Core Streamlit workstation client
 ├── icon.png                # Custom application squircle icon
 ├── launch_studio.sh        # Background server launcher script
+├── LICENSE                 # Apache License 2.0
 ├── README.md               # Documentation guide
 └── setup_workstation.sh    # Unified environment & model installer
 ```
+
+---
+
+## 📄 License
+
+Distributed under the **Apache License 2.0**. See the [LICENSE](LICENSE) file for complete warranty, liability, and usage disclosures.
