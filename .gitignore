@@ -1,0 +1,32 @@
+# Python Cache Directories
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Local Virtual Environments
+.venv/
+env/
+venv/
+ENV/
+
+# Large Model Weights (Downloaded dynamically on setup)
+kokoro-v1.0.int8.onnx
+voices-v1.0.bin
+supertone-onnx/
+supertone-3/
+
+# Synthesized Speech Tracks & Audio Files
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.log
+
+# System & OS Files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
