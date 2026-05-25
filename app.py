@@ -57,6 +57,19 @@ ENGLISH_VOICES: List[str] = [
 AUDIO_DIR = os.path.dirname(os.path.abspath(__file__))
 MODEL_FILE = os.path.join(AUDIO_DIR, "kokoro-v1.0.int8.onnx")
 VOICES_FILE = os.path.join(AUDIO_DIR, "voices-v1.0.bin")
+CACHE_FILE = os.path.join(AUDIO_DIR, ".last_used_dir.txt")
+
+def get_last_used_dir() -> str:
+    """Reads the persistently stored last-used output directory or returns the default AUDIO_DIR."""
+    try:
+        if os.path.exists(CACHE_FILE):
+            with open(CACHE_FILE, "r") as f:
+                path = f.read().strip()
+                if os.path.isdir(path):
+                    return path
+    except Exception:
+        pass
+    return AUDIO_DIR
 
 # Set Page Config
 st.set_page_config(
@@ -168,7 +181,7 @@ with col_text:
     # Storage Directory selector
     output_dir = st.text_input(
         "Destination Directory:", 
-        value=AUDIO_DIR,
+        value=get_last_used_dir(),
         help="The full system directory path where the audio files will be stored."
     )
     
@@ -183,6 +196,7 @@ with col_text:
         target_format = st.selectbox(
             "Audio Format:",
             options=["WAV (.wav)", "MP3 (.mp3)", "FLAC (.flac)", "OGG (.ogg)", "M4A (.m4a)"],
+            index=4,
             help="The format of the generated file. High-quality master WAV is compiled and then converted using FFmpeg."
         )
 
@@ -430,6 +444,13 @@ if generate_btn:
             realtime_factor = audio_duration / elapsed_time if elapsed_time > 0 else 0
             
             status_placeholder.success(f"✨ **Success!** Speech synthesized and stored in **{elapsed_time:.2f} seconds**.")
+            
+            # Save the last used directory path persistently
+            try:
+                with open(CACHE_FILE, "w") as f:
+                    f.write(output_dir.strip())
+            except Exception:
+                pass
             
             # Inject a hidden autoplay audio tag to play a premium chime sound client-side
             try:
