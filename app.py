@@ -7,6 +7,34 @@ from typing import List, Tuple
 import streamlit as st
 import numpy as np
 import soundfile as sf
+import io
+import base64
+
+def generate_chime_b64() -> str:
+    """Generates a premium double bell completion chime mathematically as a Base64-encoded WAV buffer."""
+    sample_rate = 22050
+    duration = 1.0  # 1 second total duration
+    t = np.linspace(0, duration, int(sample_rate * duration), endpoint=False)
+    
+    # First bell chime: A5 (880 Hz), starts at t=0, decays exponentially
+    bell1 = np.sin(2 * np.pi * 880 * t) * np.exp(-7 * t)
+    
+    # Second bell chime: E6 (1320 Hz), starts at t=0.15 seconds, decays exponentially
+    bell2 = np.zeros_like(t)
+    delay_samples = int(0.15 * sample_rate)
+    t_delayed = t[:-delay_samples]
+    bell2[delay_samples:] = np.sin(2 * np.pi * 1320 * t_delayed) * np.exp(-5 * t_delayed)
+    
+    # Mix and normalize to a pleasant, gentle volume
+    audio = bell1 + 0.6 * bell2
+    audio = audio / np.max(np.abs(audio)) * 0.35
+    
+    # Write to WAV buffer in memory
+    buffer = io.BytesIO()
+    sf.write(buffer, audio, sample_rate, format='WAV', subtype='PCM_16')
+    buffer.seek(0)
+    
+    return base64.b64encode(buffer.read()).decode('utf-8')
 
 # Labeled index of all 28 supported English voices
 ENGLISH_VOICES: List[str] = [
@@ -402,6 +430,16 @@ if generate_btn:
             realtime_factor = audio_duration / elapsed_time if elapsed_time > 0 else 0
             
             status_placeholder.success(f"✨ **Success!** Speech synthesized and stored in **{elapsed_time:.2f} seconds**.")
+            
+            # Inject a hidden autoplay audio tag to play a premium chime sound client-side
+            try:
+                chime_b64 = generate_chime_b64()
+                st.markdown(
+                    f'<audio autoplay style="display:none;"><source src="data:audio/wav;base64,{chime_b64}" type="audio/wav"></audio>',
+                    unsafe_allow_html=True
+                )
+            except Exception:
+                pass  # Fail silently to guarantee core synthesis pipeline safety
             
             # Display player
             st.subheader("🔊 Synthesized Speech Output")
