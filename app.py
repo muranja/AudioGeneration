@@ -36,6 +36,146 @@ def generate_chime_b64() -> str:
     
     return base64.b64encode(buffer.read()).decode('utf-8')
 
+def split_text_into_chunks(text: str, max_chunk_len: int = 40000) -> List[str]:
+    """Splits a large block of text into smaller chunks along sentence boundaries to satisfy engine limits."""
+    import re
+    if not text or not text.strip():
+        return []
+        
+    paragraphs = text.split("\n")
+    sentences = []
+    
+    for para in paragraphs:
+        if not para.strip():
+            continue
+        # Split by punctuation (. ? !) followed by whitespace or string end
+        para_sentences = re.split(r'(?<=[.?!])\s+', para)
+        for s in para_sentences:
+            if s.strip():
+                sentences.append(s.strip())
+                
+    chunks = []
+    current_chunk = []
+    current_len = 0
+    
+    for sentence in sentences:
+        sentence_len = len(sentence)
+        if sentence_len > max_chunk_len:
+            # Flush current chunk
+            if current_chunk:
+                chunks.append(" ".join(current_chunk))
+                current_chunk = []
+                current_len = 0
+            # Force chop massive sentence by character bounds
+            for i in range(0, sentence_len, max_chunk_len):
+                sub_sent = sentence[i:i+max_chunk_len]
+                if sub_sent.strip():
+                    chunks.append(sub_sent.strip())
+        elif current_len + sentence_len + 1 > max_chunk_len:
+            chunks.append(" ".join(current_chunk))
+            current_chunk = [sentence]
+            current_len = sentence_len
+        else:
+            current_chunk.append(sentence)
+            current_len += sentence_len + 1
+            
+    if current_chunk:
+        chunks.append(" ".join(current_chunk))
+        
+    return chunks
+
+def robust_decode(bytes_data: bytes) -> str:
+    """Attempts to decode bytes into a string using common encodings with defensive fallbacks."""
+    for encoding in ['utf-8', 'latin-1', 'cp1252', 'utf-16']:
+        try:
+            return bytes_data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    # Fallback to utf-8 with replacement of invalid characters
+    return bytes_data.decode('utf-8', errors='replace')
+
+def preprocess_tts_text(
+    text: str, 
+    strip_markdown: bool = True, 
+    normalize_whitespace: bool = True, 
+    expand_abbreviations: bool = False,
+    preserve_valid_tags: bool = True
+) -> str:
+    """Preprocesses and sanitizes input text to optimize it for high-fidelity TTS rendering."""
+    import re
+    if not text:
+        return ""
+        
+    processed = text
+    
+    # 1. Expand Abbreviations & Symbols if selected
+    if expand_abbreviations:
+        abbreviations = {
+            r'\bDr\.\b': 'Doctor',
+            r'\bMr\.\b': 'Mister',
+            r'\bMrs\.\b': 'Missus',
+            r'\bMs\.\b': 'Miss',
+            r'\bSt\.\b': 'Street',
+            r'\bAve\.\b': 'Avenue',
+            r'\bRd\.\b': 'Road',
+            r'\bCo\.\b': 'Company',
+            r'\bCorp\.\b': 'Corporation',
+            r'\bvs\.\b': 'versus',
+            r'\betc\.\b': 'et cetera',
+            r'\b&\b': 'and',
+            r'\b%\b': 'percent',
+        }
+        for pattern, replacement in abbreviations.items():
+            processed = re.sub(pattern, replacement, processed, flags=re.IGNORECASE)
+            
+    # 2. Strip Markdown Syntax if selected
+    if strip_markdown:
+        # Strip headers (e.g. # Header -> Header)
+        processed = re.sub(r'^#+\s+', '', processed, flags=re.MULTILINE)
+        # Strip bold/italic markers (*word*, **word**, _word_, __word__)
+        processed = re.sub(r'\*\*([^*]+)\*\*', r'\1', processed)
+        processed = re.sub(r'\*([^*]+)\*', r'\1', processed)
+        processed = re.sub(r'__([^_]+)__', r'\1', processed)
+        processed = re.sub(r'_([^_]+)_', r'\1', processed)
+        # Strip inline code blocks (`code` -> code)
+        processed = re.sub(r'`([^`]+)`', r'\1', processed)
+        # Strip markdown links ([text](url) -> text)
+        processed = re.sub(r'\[([^\]]+)\]\([^)]+\)', r'\1', processed)
+        # Strip bullets/list markers (*, -, +, 1.) at the start of lines
+        processed = re.sub(r'^\s*[-*+]\s+', '', processed, flags=re.MULTILINE)
+        processed = re.sub(r'^\s*\d+\.\s+', '', processed, flags=re.MULTILINE)
+        
+    # 3. Clean arbitrary XML/HTML tags while selectively keeping valid emotional tags if specified
+    if preserve_valid_tags:
+        # We temporarily replace valid tags with unique hashes, strip other XML tags, then restore them
+        valid_tags = ["<laugh>", "<breath>", "<sigh>"]
+        temp_markers = {}
+        for idx, tag in enumerate(valid_tags):
+            marker = f"__VALID_TAG_{idx}__"
+            temp_markers[marker] = tag
+            # Case insensitive replace
+            processed = re.sub(re.escape(tag), marker, processed, flags=re.IGNORECASE)
+            
+        # Strip all other XML/HTML tags
+        processed = re.sub(r'<[^>]+>', '', processed)
+        
+        # Restore valid tags
+        for marker, tag in temp_markers.items():
+            processed = processed.replace(marker, tag)
+    else:
+        # Strip all XML/HTML tags completely
+        processed = re.sub(r'<[^>]+>', '', processed)
+        
+    # 4. Normalize Whitespace & Paragraphs if selected
+    if normalize_whitespace:
+        # Squash consecutive spaces
+        processed = re.sub(r'[ \t]+', ' ', processed)
+        # Squash consecutive newlines into single spacing
+        processed = re.sub(r'\n+', '\n', processed)
+        processed = processed.strip()
+        
+    return processed
+
 # Labeled index of all 28 supported English voices
 ENGLISH_VOICES: List[str] = [
     # American Female (11)
@@ -168,13 +308,65 @@ st.write("A state-of-the-art multi-engine text-to-speech platform running entire
 col_text, col_settings = st.columns([3, 2], gap="large")
 
 with col_text:
-    st.subheader("📝 Speech Text Input")
-    text_input = st.text_area(
-        "Enter the text you want to synthesize:",
-        value="Hello! This is a test of the local text to speech engine. <breath> I can add realistic pauses <laugh> and show natural emotion <sigh> completely on-device!",
-        height=240,
-        placeholder="Type or paste your text here..."
+    st.subheader("📝 Speech Text Input Source")
+    
+    # Selection of input method
+    input_method = st.radio(
+        "Choose Speech Input Source:",
+        options=["📝 Direct Text Entry", "📁 Upload Document / Enter File Path"],
+        horizontal=True,
+        help="Select whether to type text directly or load it from a local file / upload a document."
     )
+    
+    loaded_text = ""
+    if input_method == "📝 Direct Text Entry":
+        text_input = st.text_area(
+            "Enter the text you want to synthesize:",
+            value="Hello! This is a test of the local text to speech engine. <breath> I can add realistic pauses <laugh> and show natural emotion <sigh> completely on-device!",
+            height=240,
+            placeholder="Type or paste your text here..."
+        )
+    else:
+        # File uploader and file path inputs
+        col_up_1, col_up_2 = st.columns(2)
+        with col_up_1:
+            uploaded_file = st.file_uploader("Upload Text Document (.txt, .md):", type=["txt", "md"])
+        with col_up_2:
+            local_file_path = st.text_input("Or enter absolute local file path:", placeholder="/home/vin/book.txt")
+            
+        if uploaded_file is not None:
+            try:
+                loaded_text = robust_decode(uploaded_file.read())
+            except Exception as e:
+                st.error(f"❌ Error reading uploaded file: {e}")
+        elif local_file_path.strip():
+            file_path_val = local_file_path.strip()
+            if os.path.exists(file_path_val) and os.path.isfile(file_path_val):
+                try:
+                    with open(file_path_val, "rb") as f:
+                        loaded_text = robust_decode(f.read())
+                except Exception as e:
+                    st.error(f"❌ Error reading file at {file_path_val}: {e}")
+            else:
+                st.warning("⚠️ Entered file path does not exist or is not a file.")
+                
+        text_input = st.text_area(
+            "Loaded Document Content (You can modify this before synthesis):",
+            value=loaded_text,
+            height=240,
+            placeholder="Upload a file or enter a valid file path above to load text content..."
+        )
+        
+    # Text Preprocessing & Formatting expander
+    with st.expander("🧹 Text Preprocessing & Formatting Options (Favorable to TTS Engine)", expanded=True):
+        st.markdown("<small style='color:#94a3b8;'>Configure filters to optimize text reading performance, remove markdown noise, and prevent G2P tokenizer crashes.</small>", unsafe_allow_html=True)
+        col_f1, col_f2 = st.columns(2)
+        with col_f1:
+            opt_strip_md = st.checkbox("Strip Markdown Syntax", value=True, help="Removes headers (#), lists, bullets, bold (**), italics, links, and code blocks so the engine doesn't read symbols literally.")
+            opt_norm_space = st.checkbox("Normalize Whitespace & Paragraphs", value=True, help="Trims extra spaces and replaces multiple consecutive blank lines with single paragraph separations.")
+        with col_f2:
+            opt_expand_abbr = st.checkbox("Expand Common Abbreviations", value=False, help="Expands common abbreviations (e.g. Dr. -> Doctor, Mr. -> Mister, etc.) to improve pacing and pronunciation.")
+            opt_preserve_tags = st.checkbox("Preserve Valid Emotional Tags", value=True, help="Preserves valid Supertonic emotional tags (<laugh>, <breath>, <sigh>) while stripping other arbitrary HTML/XML tags.")
     
     st.subheader("📂 Output Storage & Format Configuration")
     
@@ -330,6 +522,18 @@ if generate_btn:
     elif not base_filename.strip():
         status_placeholder.warning("⚠️ Output file name cannot be empty!")
     else:
+        # Preprocess text before synthesis according to active options
+        processed_text = preprocess_tts_text(
+            text_input,
+            strip_markdown=opt_strip_md,
+            normalize_whitespace=opt_norm_space,
+            expand_abbreviations=opt_expand_abbr,
+            preserve_valid_tags=opt_preserve_tags
+        )
+        
+        if not processed_text.strip():
+            status_placeholder.warning("⚠️ The preprocessed text is empty! Please verify your text content and filters.")
+            st.stop()
         # Create output directory if it does not exist
         try:
             os.makedirs(output_dir, exist_ok=True)
@@ -370,16 +574,29 @@ if generate_btn:
                     # Primary accent determines default G2P
                     lang_code = "en-us" if voice_a.startswith("a") else "en-gb"
                 
-                # Progress status update
-                status_placeholder.info("🎙️ Synthesizing speech blocks using Kokoro...")
+                # Split text into manageable chunks safely to handle long inputs / books
+                text_chunks = split_text_into_chunks(processed_text, max_chunk_len=25000)
+                num_chunks = len(text_chunks)
+                all_samples = []
+                sample_rate = 24000
                 
-                # Call generation pipeline
-                samples, sample_rate = kokoro_instance.create(
-                    text_input, 
-                    voice=voice_style, 
-                    speed=speed, 
-                    lang=lang_code
-                )
+                for idx, chunk in enumerate(text_chunks):
+                    status_placeholder.info(f"🎙️ **Kokoro Engine Synthesis**\nGenerating speech chunk **{idx + 1} of {num_chunks}** ({len(chunk)} characters)...")
+                    chunk_samples, chunk_sr = kokoro_instance.create(
+                        chunk, 
+                        voice=voice_style, 
+                        speed=speed, 
+                        lang=lang_code
+                    )
+                    if chunk_samples is not None:
+                        all_samples.append(chunk_samples)
+                        sample_rate = chunk_sr
+                
+                if not all_samples:
+                    raise ValueError("Kokoro synthesis returned empty waveform. Please verify your input text content.")
+                
+                # Seamlessly concatenate wave segments
+                samples = np.concatenate(all_samples)
                 
                 # Save master WAV
                 sf.write(master_wav_path, samples, sample_rate)
@@ -397,20 +614,33 @@ if generate_btn:
                 status_placeholder.info("🎙️ Loading voice preset style...")
                 style = supertonic_instance.get_voice_style(voice_name=selected_voice)
                 
-                status_placeholder.info("🎙️ Synthesizing speech blocks using Supertonic...")
-                samples_2d, duration_array = supertonic_instance.synthesize(
-                    text=text_input,
-                    lang=selected_lang,
-                    voice_style=style,
-                    total_steps=total_steps,
-                    speed=speed
-                )
+                # Split text into manageable chunks safely to handle long inputs / books within engine limits
+                text_chunks = split_text_into_chunks(processed_text, max_chunk_len=40000)
+                num_chunks = len(text_chunks)
+                all_samples_2d = []
+                audio_duration = 0.0
                 
-                # Format waveform dimensions for soundfile and save audio
+                for idx, chunk in enumerate(text_chunks):
+                    status_placeholder.info(f"🎙️ **Supertonic Engine Synthesis**\nGenerating speech chunk **{idx + 1} of {num_chunks}** ({len(chunk)} characters)...")
+                    chunk_samples_2d, chunk_dur_arr = supertonic_instance.synthesize(
+                        text=chunk,
+                        lang=selected_lang,
+                        voice_style=style,
+                        total_steps=total_steps,
+                        speed=speed
+                    )
+                    if chunk_samples_2d is not None:
+                        all_samples_2d.append(chunk_samples_2d)
+                        audio_duration += float(chunk_dur_arr[0])
+                
+                if not all_samples_2d:
+                    raise ValueError("Supertonic synthesis returned empty waveform. Please verify your input text content.")
+                
+                # Seamlessly concatenate wave segments along the sample dimension (axis=1)
+                samples_2d = np.concatenate(all_samples_2d, axis=1)
                 samples = samples_2d.squeeze()
                 sample_rate = 44100
                 supertonic_instance.save_audio(samples_2d, master_wav_path)
-                audio_duration = float(duration_array[0])
             
             # Audio conversion triggers using FFmpeg
             if ext != ".wav":

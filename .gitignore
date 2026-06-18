@@ -6,9 +6,13 @@ __pycache__/
 
 # Local Virtual Environments
 .venv/
+kokoro_env/
 env/
 venv/
 ENV/
+
+# Runtime files
+.last_used_dir.txt
 
 # Large Model Weights (Downloaded dynamically on setup)
 kokoro-v1.0.int8.onnx
